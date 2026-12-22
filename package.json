@@ -6,6 +6,6 @@
   "description": "Nepali Call Break visual simulator and four-suit memory trainer",
   "scripts": {
     "test": "node --test",
-    "check": "node --check src/engine.js && node --check src/ai.js && node --check src/app.js && node --check src/motion.js"
+    "check": "node --check src/engine.js && node --check src/ai.js && node --check src/app.js && node --check src/motion.js && node --check src/strategy.js"
   }
 }
