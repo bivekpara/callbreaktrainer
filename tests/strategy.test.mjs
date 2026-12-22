@@ -169,3 +169,36 @@ test("sampled multi-trick rollout never changes actual game state",()=>{
   assert.ok(Number.isFinite(rolloutCandidate(view,cardToPlay,sample,2)));
   assert.equal(JSON.stringify(state),snapshot);
 });
+
+test("inferred constraints never exclude real surviving hands in legal games",()=>{
+  for(const seed of [1,7,31,203,905,2026]){
+    let game=createDeal(seed);
+    for(let p=0;p<4;p++)game=placeBid(game,game.turn,3);
+    for(let move=0;move<48;move++){
+      const actor=game.turn;
+      const cardToPlay=legalCards(game.hands[actor],game.trick)[0];
+      game=playCard(game,actor,cardToPlay);
+      if(game.phase==="trickEnd")game=advanceTrick(game);
+      if(![7,19,31,43].includes(move))continue;
+      for(let viewer=0;viewer<4;viewer++){
+        const view=makeBotView(game,viewer);
+        const known=derivePublicConstraints(view);
+        for(let p=0;p<4;p++){
+          if(p===viewer)continue;
+          for(const card of game.hands[p]){
+            assert.ok(!known.voids[p].has(card.suit),
+              "seed="+seed+" viewer="+viewer+" wrongly marked "+p+" void in "+card.suit);
+            assert.ok(card.rank<=known.ceiling[p][card.suit],
+              "seed="+seed+" viewer="+viewer+" wrongly excluded "+card.id+" from "+p);
+          }
+        }
+      }
+    }
+  }
+});
+test("conditional ace preservation leads a smaller card when not forced to secure a trick",()=>{
+  const view=viewFor({hand:[card("H",14),card("H",10),card("H",4)],bids:[1,3,3,3],wins:[1,0,0,0]});
+  const result=analyzeDecision(view,{samples:0,depth:2});
+  assert.notEqual(result.card.id,"H14");
+  assert.ok(result.tactics.some((t)=>t.id==="01"||t.id==="02"));
+});
