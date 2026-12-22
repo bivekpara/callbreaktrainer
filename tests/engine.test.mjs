@@ -101,7 +101,7 @@ test("simulate five complete deals with legal AI moves and consistent counts", (
       const oldTotals = s.totals;
       s = nextDeal(s,412+deal);
       assert.deepEqual(s.totals,oldTotals);
-      assert.equal(s.leader,deal+1);
+      assert.equal(s.leader,(deal+1)%4);
     }
   }
 });
