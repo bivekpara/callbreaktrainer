@@ -407,7 +407,10 @@ async function playWithMotion(player, card, sourceElement) {
   } finally {
     if (epoch === motionEpoch) {
       motionActive = false;
-      queueNext();
+      // The preceding state render happened while motionActive was true,
+      // so the human cards were marked disabled. Render again *after*
+      // unlocking; this also resumes any AI move through queueNext().
+      render();
     }
   }
 }
@@ -431,7 +434,10 @@ async function finishTrickWithMotion() {
   } finally {
     if (epoch === motionEpoch) {
       motionActive = false;
-      queueNext();
+      // The preceding state render happened while motionActive was true,
+      // so the human cards were marked disabled. Render again *after*
+      // unlocking; this also resumes any AI move through queueNext().
+      render();
     }
   }
 }
