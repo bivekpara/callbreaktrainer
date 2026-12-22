@@ -1,4 +1,4 @@
-import { publicKnowledge } from "./engine.js";
+import { SUITS, publicKnowledge } from "./engine.js";
 import { analyzeDecision } from "./strategy.js";
 
 // Strict decision boundary. No opponent hand, deal seed, or engine state is
