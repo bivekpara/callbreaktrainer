@@ -3,7 +3,8 @@ import {
   createDeal, nextDeal, placeBid, playCard, advanceTrick, winningPlay,
   legalCards, legalExplanation, publicKnowledge, playedCards, seatName
 } from "./engine.js";
-import { estimateBid, makeBotView, chooseMove, moveAdvice } from "./ai.js";
+import { estimateBid, makeBotView, moveAdvice } from "./ai.js";
+import { STRATEGIES, inferOpponentShapes, derivePublicConstraints } from "./strategy.js";
 import { animatePlayedCard, animateCollectedTrick } from "./motion.js";
 
 const GAME_KEY = "callbreak-lab-game-v1";
@@ -22,6 +23,8 @@ let settings = { ...DEFAULT_SETTINGS, ...safeLoad(SETTINGS_KEY, {}) };
 let tab = "intel", pending = null, quiz = null, seenQuizzes = new Set();
 let motionActive = false, motionEpoch = 0;
 let memory = { attempts: 0, correct: 0, perfect: 0, streak: 0 };
+let coachCache = { key:null, decision:null };
+let botDecisionLog = [];
 let toastTimeout;
 const app = document.getElementById("app");
 const modalRoot = document.getElementById("modal-root");
@@ -112,12 +115,32 @@ function tableArea() {
     '<div class="table-label">' + centerText + '</div>' + cards + '</div>' +
     '</div></div>';
 }
+function coachAdvice() {
+  if (!settings.hints || game.phase !== "playing" || game.turn !== 0 || motionActive) return null;
+  const key = game.dealNo + ":" + game.completed.length + ":" +
+    game.trick.map((play) => play.player + play.card.id).join(",") + ":" +
+    game.hands[0].map((card) => card.id).join(",");
+  if (coachCache.key !== key) {
+    coachCache = { key, decision:moveAdvice(makeBotView(game, 0)) };
+  }
+  return coachCache.decision;
+}
+function safeText(value) {
+  return String(value).replace(/[&<>"']/g, (ch) => ({
+    "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
+  })[ch]);
+}
+function strategyBadges(tactics, count = 3) {
+  return tactics.slice(0,count).map((t) =>
+    '<span class="strategy-chip" title="' + safeText(t.reason) + '">' +
+    t.id + ' · ' + safeText(t.name) + '</span>').join("");
+}
 function handArea() {
   const cards = game.hands[0];
   const playing = game.phase === "playing" && game.turn === 0 && !motionActive;
   const allowed = playing ? legalCards(cards, game.trick) : [];
   const legalIds = new Set(allowed.map((c) => c.id));
-  const advice = playing && settings.hints ? moveAdvice(makeBotView(game, 0)) : null;
+  const advice = playing ? coachAdvice() : null;
   const hand = cards.map((card, i) => {
     const legal = legalIds.has(card.id), suggested = advice && advice.card.id === card.id;
     const cls = "hand-card " + (legal ? "legal" : "disabled-card") + (suggested ? " suggested" : "");
@@ -132,8 +155,16 @@ function handArea() {
   return '<div class="your-hand-wrap"><div class="hand-title"><h3>Your hand · ' + cards.length + ' cards</h3>' +
     '<span class="fine">' + (playing ? allowed.length + " legal cards" : "Opponent playing / waiting") + '</span></div>' +
     '<div class="hand">' + hand + '</div></div>' +
-    (advice ? '<div class="play-hint"><strong>♛ Suggested: ' + label(advice.card) + '</strong><p>' + advice.reason + '</p>' +
-      '<span class="tiny">Hint uses only your hand and public information—not opponents’ hidden cards.</span></div>' : "");
+    (advice ? '<div class="play-hint"><div class="strategy-head"><strong>♛ Suggested: ' +
+      label(advice.card) + '</strong><span class="tiny">' + advice.samples +
+      ' plausible deals · ' + advice.depth + '-trick lookahead</span></div>' +
+      '<p>' + safeText(advice.reason) + '</p><div class="strategy-chips">' +
+      strategyBadges(advice.tactics,3) + '</div>' +
+      '<div class="tiny">Scores are estimates, not guaranteed wins. AI sees your cards and public play only.</div>' +
+      (advice.alternatives.length > 1 ?
+        '<div class="coach-alts">Other evaluated plays: ' +
+        advice.alternatives.slice(1,3).map((alt)=>label(alt.card)).join(' · ') + '</div>' : "") +
+      '</div>' : "");
 }
 function controlRow() {
   return '<div class="game-title"><h2>The felt table</h2><div class="top-actions">' +
@@ -227,10 +258,54 @@ function usageMatrix(k) {
         (k.voids[p].includes(s) ? " ×" : "") + '</div>').join("")).join("") +
     '</div><div class="tiny">× indicates a confirmed void. These are publicly played counts, not hidden hand lengths.</div>';
 }
+function strategyArea() {
+  if (!settings.hints) return '<div class="memory-prompt">Professional tactics and inferred shapes are hidden. Enable Tactical suggestions to inspect them.</div>';
+  const view = makeBotView(game,0);
+  const constraints = derivePublicConstraints(view);
+  const coaching = coachAdvice();
+  const shapes = inferOpponentShapes(view,20);
+  const shapeTable = shapes.map((op) =>
+    '<div class="shape-row"><strong>' + seatName(op.player) + '</strong><div class="shape-grid">' +
+    SUITS.map((s) => {
+      const info = op.suits[s], shown = info.expected === null ?
+        "?" : info.expected.toFixed(1);
+      const voidText = op.confirmedVoids.includes(s) ? "confirmed void" :
+        info.voidChance === null ? "unknown" :
+        "void ~" + Math.round(info.voidChance*100) + "%";
+      return '<div><span>' + symbol(s) + ' ' + shown + '</span><small>' + voidText + '</small></div>';
+    }).join("") + '</div></div>'
+  ).join("");
+  const exceptions = constraints.revelations.filter((r)=>r.kind==="cannotOvertake");
+  return '<div class="strategy-panel"><h3>Public-information reading</h3>' +
+    '<div class="fine">Estimated suit lengths across ' + (shapes[0]?.samples ?? 0) +
+    ' hypothetical deals. These are rough sample estimates, not exact opponent cards or calibrated probabilities.</div>' +
+    shapeTable + '<div class="divider"></div>' +
+    '<h3>Forced-card deductions</h3>' +
+    (exceptions.length ? exceptions.slice(-6).map((r)=>
+      '<div class="status-item">' + seatName(r.player) + ' previously played under ' +
+      rankName(r.above) + symbol(r.suit) +
+      ' when beating was mandatory, so no higher card of that suit can remain in their hand.</div>'
+    ).join("") : '<div class="fine">No additional rank ceilings inferred yet.</div>') +
+    '<div class="divider"></div><h3>Current suggested tactic</h3>' +
+    (coaching ? '<strong>' + label(coaching.card) + '</strong><p>' +
+      safeText(coaching.reason) + '</p>' +
+      coaching.tactics.map((t)=>'<div class="tactic-reason"><b>' + t.id +
+        ' · ' + safeText(t.name) + '</b><div>' + safeText(t.reason) + '</div></div>').join("") :
+      '<div class="fine">Your next coached decision appears when it is your turn.</div>') +
+    '<div class="divider"></div><h3>15 available tactics</h3>' +
+    STRATEGIES.map(([id,name]) =>
+      '<div class="tactic-catalog"><span>' + id + '</span>' + safeText(name) + '</div>').join("") +
+    (game.phase === "roundEnd" && botDecisionLog.length ?
+      '<div class="divider"></div><h3>Opponent AI decisions · completed deal</h3>' +
+      botDecisionLog.filter((d)=>d.dealNo===game.dealNo).slice(-14).map((d)=>
+        '<div class="status-item">' + seatName(d.player) + ': ' + label(d.card) +
+        ' · ' + safeText(d.tactics.map((t)=>t.id + " " + t.name).slice(0,2).join(", ") || "card conservation") +
+        '</div>').join("") : "") + '</div>';
+}
 function intelPanel() {
   const k = publicKnowledge(game, 0);
   return '<div class="panel"><div class="section-title"><h2>Memory console</h2><span class="kicker">Optional</span></div>' +
-    '<div class="tabs">' + [["intel","Intel"],["deck","52 cards"],["history","History"]].map(([id,text]) =>
+    '<div class="tabs">' + [["intel","Intel"],["strategy","Strategy"],["deck","52 cards"],["history","History"]].map(([id,text]) =>
       '<button class="tab ' + (tab === id ? "selected" : "") + '" data-action="tab" data-value="' + id +
       '">' + text + '</button>').join("") + '</div>' +
     (tab === "intel" ? '<div class="intel-columns"><section><h3>Opponents’ remaining cards</h3>' +
@@ -238,7 +313,7 @@ function intelPanel() {
       '</section><section><div class="divider"></div><h3>Known voids</h3>' + voidArea(k) +
       '<div class="divider"></div><h3>Who played which suit?</h3>' + usageMatrix(k) +
       '<div class="divider"></div><h3>Call-break targets</h3>' + callBreakBoard() +
-      '</section></div>' : tab === "deck" ? deckArea(k) : historyArea()) +
+      '</section></div>' : tab === "strategy" ? strategyArea() : tab === "deck" ? deckArea(k) : historyArea()) +
     '<div class="divider"></div><h3>Reveal controls</h3>' + togglesArea() + '</div>';
 }
 function modalMarkup() {
@@ -382,7 +457,12 @@ function queueNext() {
     pending = setTimeout(() => {
       pending = null;
       const bot = game.turn;
-      const choice = chooseMove(makeBotView(game, bot));
+      const decision = moveAdvice(makeBotView(game, bot));
+      const choice = decision.card;
+      botDecisionLog.push({
+        player:bot, card:choice, dealNo:game.dealNo,
+        tactics:decision.tactics.map((t)=>({id:t.id,name:t.name}))
+      });
       const source = document.querySelector('.seat[data-seat="' + bot + '"] .back-card:last-child') ||
         document.querySelector('.seat[data-seat="' + bot + '"]');
       void playWithMotion(bot, choice, source).catch((error) => notify(error.message || "AI move failed."));
@@ -400,6 +480,8 @@ function resetMatch() {
   if (pending) { clearTimeout(pending); pending = null; }
   quiz = null; seenQuizzes = new Set();
   memory = { attempts:0, correct:0, perfect:0, streak:0 };
+  botDecisionLog = [];
+  coachCache = { key:null, decision:null };
   settings.paused = false;
   tab = "intel";
   setGame(createDeal());
