@@ -38,8 +38,8 @@ test("human play animates from original hand to assigned card slot", async () =>
   await animatePlayedCard(dest, rect(150, 420, 55, 82), 0, 650);
   assert.equal(calls.length, 1);
   assert.equal(appended.length, 1);
-  assert.match(calls[0].keyframes[0].transform, /translate\\(-101\\.5px, 210\\.5px\\)/);
-  assert.match(calls[0].keyframes[2].transform, /translate\\(0px, 0px\\)/);
+  assert.ok(calls[0].keyframes[0].transform.includes("translate(-101.5px, 210.5px)"));
+  assert.ok(calls[0].keyframes[2].transform.includes("translate(0px, 0px)"));
   assert.equal(calls[0].options.duration, 430);
   assert.equal(dest.style.visibility, "");
   assert.equal(appended[0].removed, true);
@@ -48,7 +48,7 @@ test("bot play can start from a small face-down card", async () => {
   const { calls, target } = setup();
   await animatePlayedCard(target(rect(150, 170)), rect(360, 165, 30, 45), 1, 250);
   assert.equal(calls[0].options.duration, 300);
-  assert.match(calls[0].keyframes[0].transform, /scale\\(0\\.52\\)/);
+  assert.ok(calls[0].keyframes[0].transform.includes("scale(0.52)"));
 });
 test("trick collection gathers all played cards toward winner with stagger", async () => {
   const { calls, target } = setup();
