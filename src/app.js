@@ -1,7 +1,7 @@
 import {
   SUITS, SYMBOL, RANKS, RANK_LABEL, TOTAL_DEALS, label, deck,
   createDeal, nextDeal, placeBid, playCard, advanceTrick, winningPlay,
-  legalCards, legalExplanation, publicKnowledge, seatName
+  legalCards, legalExplanation, publicKnowledge, playedCards, seatName
 } from "./engine.js";
 import { estimateBid, makeBotView, chooseMove, moveAdvice } from "./ai.js";
 
@@ -194,6 +194,33 @@ function togglesArea() {
     '" aria-pressed="' + settings[key] + '"><span>' + name +
     '</span><span class="switch ' + (settings[key] ? "on" : "") + '"></span></button>').join("") + '</div>';
 }
+function callBreakBoard() {
+  const remaining = 13 - game.completed.length;
+  return '<div class="break-board">' + [1,2,3].map((p) => {
+    const bid = game.bids[p];
+    const need = bid === null ? null : Math.max(0,bid-game.wins[p]);
+    const state = need === null ? "Not called yet" : need === 0 ? "Call secured" :
+      need > remaining ? "Call broken!" : need === 1 ? "One trick from safety" :
+      need === remaining ? "Must win every remaining trick" : "Needs " + need + " tricks";
+    return '<div class="break-item"><span><strong>' + seatName(p) + '</strong><small>' +
+      (bid === null ? "Awaiting call" : game.wins[p] + " / " + bid + " won") +
+      '</small></span><span class="break-risk ' + (need !== null && need > remaining ? "broken" : "") +
+      '">' + state + '</span></div>';
+  }).join("") + '</div>' +
+  '<p class="fine" style="margin-top:8px">When a rival needs one trick, track which senior cards and trumps they might still hold. A break is guaranteed only when their remaining need exceeds the tricks left.</p>';
+}
+function usageMatrix(k) {
+  if (!settings.voids) return "";
+  const plays = playedCards(game);
+  return '<div class="usage-matrix"><div class="usage-heading">Played</div>' +
+    SUITS.map((s) => '<div class="usage-heading">' + symbol(s) + '</div>').join("") +
+    [1,2,3].map((p) => '<div class="usage-name">' + seatName(p) + '</div>' +
+      SUITS.map((s) => '<div class="usage-cell ' + (k.voids[p].includes(s) ? "confirmed-void" : "") +
+        '" title="' + seatName(p) + " has played " + plays.filter((x) => x.player === p && x.card.suit === s).length +
+        " " + symbol(s) + ' card(s)">' + plays.filter((x) => x.player === p && x.card.suit === s).length +
+        (k.voids[p].includes(s) ? " ×" : "") + '</div>').join("")).join("") +
+    '</div><div class="tiny">× indicates a confirmed void. These are publicly played counts, not hidden hand lengths.</div>';
+}
 function intelPanel() {
   const k = publicKnowledge(game, 0);
   return '<div class="panel"><div class="section-title"><h2>Memory console</h2><span class="kicker">Optional</span></div>' +
@@ -203,6 +230,8 @@ function intelPanel() {
     (tab === "intel" ? '<div class="intel-columns"><section><h3>Opponents’ remaining cards</h3>' +
       countArea(k) + '<div class="divider"></div><h3>Highest remaining cards</h3>' + seniorArea(k) +
       '</section><section><div class="divider"></div><h3>Known voids</h3>' + voidArea(k) +
+      '<div class="divider"></div><h3>Who played which suit?</h3>' + usageMatrix(k) +
+      '<div class="divider"></div><h3>Call-break targets</h3>' + callBreakBoard() +
       '</section></div>' : tab === "deck" ? deckArea(k) : historyArea()) +
     '<div class="divider"></div><h3>Reveal controls</h3>' + togglesArea() + '</div>';
 }
