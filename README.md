@@ -69,3 +69,36 @@ Some home tables require undertrumping rather than discarding when unable to ove
 - `src/app.js`: responsive UI and interaction, memory checkpoints, session persistence
 - `styles.css`: card table, layout, memory console, modal and mobile styles
 - `tests/engine.test.mjs`: rule tests plus a five-deal automated simulation
+
+## Professional-play AI (15 tactical behaviors)
+
+The opponent bot and the **Strategy** training tab now use the same decision engine, in `src/strategy.js`. These are *conditional tactics*, not guaranteed tricks or modifications to the compulsory-play rules:
+
+| # | Tactic | Behavioral model |
+|---|---|---|
+| 01 | Ace preservation | Avoid an unnecessary opening non-trump ace if a lower lead could force honors. |
+| 02 | Honor-chain extraction | Test medium-high leads that induce successive compulsory overtakes. |
+| 03 | King / Queen promotion | Lead below a guarded honor to remove remaining superior cards. |
+| 04 | Cheapest compulsory beat | When multiple legal cards win, prefer the least costly unless future play justifies more. |
+| 05 | Force cuts | Exploit confirmed voids to make players expend spades; avoid gifting their last required trick. |
+| 06 | Overtrump trap | Look for two or more void players in the same suit and the possibility of chained cuts. |
+| 07 | Trump seniority promotion | Track remaining higher spades and preserve useful intermediate trumps. |
+| 08 | Controlled trump flush | With long strong spades, draw out rival trumps to protect outside winners. |
+| 09 | Engineer voids | Shorten a weak suit while keeping smaller spades for later cutting. |
+| 10 | Discard expensive cards | On an already-trumped trick, consider shedding a high led-suit card that cannot win. |
+| 11 | Lead control | Allow a player to win an otherwise expendable trick when that leads to a better next lead. |
+| 12 | Targeted call breaking | Intercept a rival's potentially contract-completing trick. |
+| 13 | Opponent reconstruction | Deduce known voids and rank ceilings using the compulsory-beating history. |
+| 14 | Total-bid pressure | When all calls sum to more than 13, someone must fail; prioritize that conflict. |
+| 15 | Multi-trick planning | Compare legal plays over 2 or 3 trick continuations sampled from plausible hidden deals. |
+
+### No hidden-hand cheating
+
+`makeBotView` does **not** include other players' actual hands, the deck seed, or the full game state. The simulator's bot receives only its own cards, observed trick history, calls, trick totals, public counts and cumulative scores.
+
+- **Confirmed** information: a player's voids and compulsory-overtaking rank ceilings, as logically entailed by the observed legal plays.
+- **Estimated** information: expected remaining suit lengths from randomized assignments of unseen cards consistent with that public evidence and known hand sizes. These are small-sample approximations, not calibrated probabilities, and don't determine who really has any unknown card.
+- **Planning** uses these sampled alternative deals. Each hypothetical opponent plays according to a policy that sees its own hypothetical hand and the current trick, not other hypothetical hands. The actual live AI never receives the other players' real cards.
+- **Explanations** in the Strategy panel show the chosen card, applicable tactic identifiers, reason and a summary of the sampled search. AI opponent decision reasons that might imply private hand contents are held back until the deal ends.
+
+The engine remains heuristic: not every strategy is appropriate every turn and a rollout is not a solved perfect-information game. Test coverage includes legality, strategy triggers, inferred constraints, sampled-deal consistency, deterministic search and hidden-hand isolation.
