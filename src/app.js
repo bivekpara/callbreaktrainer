@@ -212,6 +212,7 @@ function modalMarkup() {
     return '<div class="modal-layer" role="dialog" aria-modal="true" aria-labelledby="bid-heading"><div class="modal">' +
       '<span class="kicker">Deal ' + (game.dealNo + 1) + ' / ' + TOTAL_DEALS +
       '</span><h2 id="bid-heading">Make your call.</h2><p>Predict how many tricks you can secure. You may call 1–8. Missing your call costs its entire value; each extra trick scores 0.1.</p>' +
+      '<div class="bid-preview">' + game.hands[0].map((card) => face(card, "bid-preview-card")).join("") + '</div>' +
       '<div class="bid-options">' + Array.from({ length: 8 }, (_, i) => '<button class="bid-option" data-action="bid" data-value="' +
         (i + 1) + '">' + (i + 1) + '</button>').join("") + '</div>' +
       '<div class="fine">You can examine your 13 cards behind this dialog before bidding. The player to the right of the dealer leads; for your first deal, you lead.</div></div></div>';
@@ -284,6 +285,7 @@ function activateMode(id) {
 }
 function openQuiz(manual = false) {
   if (quiz) return;
+  if (pending) { clearTimeout(pending); pending = null; }
   if (!manual) seenQuizzes.add(game.dealNo + ":" + game.completed.length);
   quiz = { result:null, manual };
   render();
@@ -360,7 +362,7 @@ document.addEventListener("click", (e) => {
     if (action === "mode") activateMode(value);
     if (action === "toggle") { settings[value] = !settings[value]; render(); }
     if (action === "tab") { tab = value; render(); }
-    if (action === "pause") { settings.paused = !settings.paused; render(); }
+    if (action === "pause") { settings.paused = !settings.paused; if (settings.paused && pending) { clearTimeout(pending); pending = null; } render(); }
     if (action === "speed") { settings.speed = settings.speed === 650 ? 250 : settings.speed === 250 ? 1100 : 650; render(); }
     if (action === "quiz-manual") openQuiz(true);
     if (action === "quiz-skip" || action === "quiz-continue") { quiz = null; render(); }
