@@ -4,6 +4,7 @@ import {
   legalCards, legalExplanation, publicKnowledge, playedCards, seatName
 } from "./engine.js";
 import { estimateBid, makeBotView, chooseMove, moveAdvice } from "./ai.js";
+import { animatePlayedCard, animateCollectedTrick } from "./motion.js";
 
 const GAME_KEY = "callbreak-lab-game-v1";
 const SETTINGS_KEY = "callbreak-lab-settings-v1";
@@ -19,6 +20,7 @@ let game = safeLoad(GAME_KEY, null);
 if (!game || !Array.isArray(game.hands) || game.hands.length !== 4 || !Array.isArray(game.completed)) game = createDeal();
 let settings = { ...DEFAULT_SETTINGS, ...safeLoad(SETTINGS_KEY, {}) };
 let tab = "intel", pending = null, quiz = null, seenQuizzes = new Set();
+let motionActive = false, motionEpoch = 0;
 let memory = { attempts: 0, correct: 0, perfect: 0, streak: 0 };
 let toastTimeout;
 const app = document.getElementById("app");
@@ -89,7 +91,7 @@ function seat(p, pos) {
   const count = game.hands[p].length, current = game.turn === p && (game.phase === "bidding" || game.phase === "playing");
   const cards = p === 0 ? "" : '<div class="back-fan" aria-label="' + count + ' hidden cards">' +
     Array.from({ length: Math.min(5, count) }, () => '<span class="back-card" aria-hidden="true"></span>').join("") + "</div>";
-  return '<div class="seat ' + pos + (current ? " current" : "") + '">' +
+  return '<div class="seat ' + pos + (current ? " current" : "") + '" data-seat="' + p + '">' +
     '<div class="seat-title">' + seatName(p) + (current ? " • TURN" : "") + '</div>' +
     cards + '<small>' + count + ' cards · ' + (game.bids[p] ?? "—") + ' call · ' + game.wins[p] + ' tricks</small>' +
     (game.bids[p] !== null ? '<span class="seat-status">' + badgeText(p) + '</span>' : "") + '</div>';
@@ -97,18 +99,22 @@ function seat(p, pos) {
 function tableArea() {
   const winner = game.phase === "trickEnd" ? winningPlay(game.trick)?.player : null;
   const cards = game.trick.map(({ player, card }) =>
-    face(card, "table-card pos-" + player + (winner === player ? " played-winner" : ""))).join("");
+    face(card, "table-card pos-" + player + (winner === player ? " played-winner" : ""),
+      'data-play-id="' + card.id + '" data-from-player="' + player + '"')).join("");
   const centerText = game.phase === "bidding" ? "MAKE YOUR CALL" :
     game.phase === "trickEnd" ? seatName(winner) + " wins trick " + game.completed.length :
     game.phase === "roundEnd" ? "DEAL COMPLETE" : "TRICK " + (game.completed.length + 1);
+  const spots = [0, 1, 2, 3].map((p) =>
+    '<div class="play-spot pos-' + p + '" aria-hidden="true"></div>').join("");
   return '<div class="felt-outer"><div class="felt"><div class="felt-mark">♠</div>' +
     seat(2, "top") + seat(3, "left") + seat(1, "right") + seat(0, "bottom") +
-    '<div class="center-trick"><div class="table-label">' + centerText + '</div>' + cards + '</div>' +
+    '<div class="trick-field" aria-label="Cards played in front of each player">' + spots +
+    '<div class="table-label">' + centerText + '</div>' + cards + '</div>' +
     '</div></div>';
 }
 function handArea() {
   const cards = game.hands[0];
-  const playing = game.phase === "playing" && game.turn === 0;
+  const playing = game.phase === "playing" && game.turn === 0 && !motionActive;
   const allowed = playing ? legalCards(cards, game.trick) : [];
   const legalIds = new Set(allowed.map((c) => c.id));
   const advice = playing && settings.hints ? moveAdvice(makeBotView(game, 0)) : null;
@@ -305,6 +311,50 @@ function render() {
   queueNext();
 }
 function setGame(next) { game = next; render(); }
+
+// Capture the player's original card location before the state-driven UI
+// replaces the old hand. Bots start from their face-down stack.
+async function playWithMotion(player, card, sourceElement) {
+  if (motionActive || game.phase !== "playing" || game.turn !== player) return;
+  const origin = sourceElement?.getBoundingClientRect();
+  const next = playCard(game, player, card); // Validate before starting motion.
+  const epoch = motionEpoch;
+  motionActive = true;
+  setGame(next);
+  try {
+    const target = document.querySelector('.table-card[data-play-id="' + card.id + '"]');
+    await animatePlayedCard(target, origin, player, settings.speed);
+  } finally {
+    if (epoch === motionEpoch) {
+      motionActive = false;
+      queueNext();
+    }
+  }
+}
+
+async function finishTrickWithMotion() {
+  if (motionActive || game.phase !== "trickEnd") return;
+  const epoch = motionEpoch;
+  motionActive = true;
+  const key = game.dealNo + ":" + game.completed.length;
+  const checkpoint = settings.mode === "memory" &&
+    game.completed.length % settings.quizEvery === 0 && !seenQuizzes.has(key);
+  try {
+    const cards = [...document.querySelectorAll(".trick-field .table-card")];
+    const winner = winningPlay(game.trick)?.player;
+    const seat = document.querySelector('.seat[data-seat="' + winner + '"]');
+    await animateCollectedTrick(cards, seat, settings.speed);
+    if (epoch !== motionEpoch) return;
+    // Clear the cards after collection so the next trick begins with an empty felt.
+    setGame(advanceTrick(game));
+    if (checkpoint && game.phase === "playing") openQuiz();
+  } finally {
+    if (epoch === motionEpoch) {
+      motionActive = false;
+      queueNext();
+    }
+  }
+}
 function activateMode(id) {
   settings.mode = id;
   if (id === "guided") Object.assign(settings, { counts:true, seniors:true, deck:true, voids:true, hints:true });
@@ -320,7 +370,7 @@ function openQuiz(manual = false) {
   render();
 }
 function queueNext() {
-  if (pending || quiz || settings.paused) return;
+  if (pending || quiz || settings.paused || motionActive) return;
   if (game.phase === "roundEnd") return;
   if (game.phase === "bidding" && game.turn !== 0) {
     pending = setTimeout(() => {
@@ -333,19 +383,20 @@ function queueNext() {
       pending = null;
       const bot = game.turn;
       const choice = chooseMove(makeBotView(game, bot));
-      setGame(playCard(game, bot, choice));
+      const source = document.querySelector('.seat[data-seat="' + bot + '"] .back-card:last-child') ||
+        document.querySelector('.seat[data-seat="' + bot + '"]');
+      void playWithMotion(bot, choice, source).catch((error) => notify(error.message || "AI move failed."));
     }, settings.speed);
   } else if (game.phase === "trickEnd") {
     pending = setTimeout(() => {
       pending = null;
-      const key = game.dealNo + ":" + game.completed.length;
-      if (settings.mode === "memory" && game.completed.length % settings.quizEvery === 0 && !seenQuizzes.has(key)) {
-        openQuiz();
-      } else setGame(advanceTrick(game));
+      void finishTrickWithMotion().catch((error) => notify(error.message || "Unable to complete trick."));
     }, Math.max(850, settings.speed));
   }
 }
 function resetMatch() {
+  motionEpoch++;
+  motionActive = false;
   if (pending) { clearTimeout(pending); pending = null; }
   quiz = null; seenQuizzes = new Set();
   memory = { attempts:0, correct:0, perfect:0, streak:0 };
@@ -384,9 +435,9 @@ document.addEventListener("click", (e) => {
   const action = el.dataset.action, value = el.dataset.value;
   try {
     if (action === "bid") setGame(placeBid(game, 0, Number(value)));
-    if (action === "play") {
+    if (action === "play" && !motionActive) {
       const card = game.hands[0].find((c) => c.id === el.dataset.card);
-      if (card) setGame(playCard(game, 0, card));
+      if (card) void playWithMotion(0, card, el).catch((error) => notify(error.message || "Invalid play."));
     }
     if (action === "mode") activateMode(value);
     if (action === "toggle") { settings[value] = !settings[value]; render(); }
@@ -396,6 +447,8 @@ document.addEventListener("click", (e) => {
     if (action === "quiz-manual") openQuiz(true);
     if (action === "quiz-skip" || action === "quiz-continue") { quiz = null; render(); }
     if (action === "next-deal") {
+      motionEpoch++;
+      motionActive = false;
       if (pending) { clearTimeout(pending); pending = null; }
       seenQuizzes = new Set(); quiz = null;
       setGame(nextDeal(game));
