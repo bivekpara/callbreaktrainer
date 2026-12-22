@@ -131,7 +131,7 @@ test("sampled worlds are consistent with public cards, hand sizes and confirmed 
     ...view.trick.map((p)=>p.card.id)]);
   for(const hands of worlds) {
     assert.deepEqual(ids(hands[0]),ids(view.hand));
-    assert.equal(hands.flat().length,52-visible.size);
+    assert.equal(hands.flat().length,52 - view.history.flatMap((t)=>t.plays).length - view.trick.length);
     assert.equal(new Set(hands.flat().map((c)=>c.id)).size,hands.flat().length);
     for(let p=1;p<=3;p++){
       assert.equal(hands[p].length,13-constraints.playedPerPlayer[p]);
