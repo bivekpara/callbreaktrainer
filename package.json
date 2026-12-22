@@ -1,0 +1,11 @@
+{
+  "name": "callbreak-lab",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Nepali Call Break visual simulator and four-suit memory trainer",
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/engine.js && node --check src/ai.js && node --check src/app.js"
+  }
+}
