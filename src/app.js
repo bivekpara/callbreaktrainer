@@ -24,6 +24,7 @@ let tab = "intel", pending = null, quiz = null, seenQuizzes = new Set();
 let motionActive = false, motionEpoch = 0;
 let memory = { attempts: 0, correct: 0, perfect: 0, streak: 0 };
 let coachCache = { key:null, decision:null };
+let reviewRound = false;
 let botDecisionLog = [];
 let toastTimeout;
 const app = document.getElementById("app");
@@ -171,6 +172,10 @@ function controlRow() {
     '<span class="turn-pill">' + (game.phase === "roundEnd" ? "Deal finished" : game.phase === "trickEnd" ? "Trick finished" :
     game.phase === "bidding" ? "Calling" : game.turn === 0 ? "Your move" : seatName(game.turn) + " thinking") + '</span>' +
     '<button class="btn small ghost" data-action="pause">' + (settings.paused ? "▶ Resume AI" : "Ⅱ Pause AI") + '</button>' +
+    (game.phase === "roundEnd" && reviewRound ?
+      '<button class="btn small gold" data-action="' +
+      (game.dealNo + 1 >= TOTAL_DEALS ? "restart" : "next-deal") + '">' +
+      (game.dealNo + 1 >= TOTAL_DEALS ? "New match" : "Next deal →") + '</button>' : "") +
     '</div></div>';
 }
 function countArea(k) {
@@ -327,7 +332,7 @@ function modalMarkup() {
         (i + 1) + '">' + (i + 1) + '</button>').join("") + '</div>' +
       '<div class="fine">You can examine your 13 cards behind this dialog before bidding. The player to the right of the dealer leads; for your first deal, you lead.</div></div></div>';
   }
-  if (game.phase === "roundEnd") {
+  if (game.phase === "roundEnd" && !reviewRound) {
     const finished = game.dealNo + 1 >= TOTAL_DEALS;
     const sorted = [0,1,2,3].sort((a,b) => game.totals[b] - game.totals[a]);
     return '<div class="modal-layer" role="dialog" aria-modal="true"><div class="modal">' +
@@ -339,7 +344,7 @@ function modalMarkup() {
         '</td><td>' + game.bids[p] + '</td><td>' + game.wins[p] + '</td><td>' +
         (game.roundScores[p] >= 0 ? "+" : "") + game.roundScores[p].toFixed(1) + '</td><td>' + game.totals[p].toFixed(1) +
         '</td></tr>').join("") + '</tbody></table>' +
-      '<div class="modal-actions"><button class="btn gold" data-action="' + (finished ? "restart" : "next-deal") + '">' +
+      '<div class="modal-actions"><button class="btn ghost" data-action="review-round">Review AI tactics</button><button class="btn gold" data-action="' + (finished ? "restart" : "next-deal") + '">' +
       (finished ? "New 5-deal match" : "Play next deal →") + '</button></div></div></div>';
   }
   return "";
@@ -481,6 +486,7 @@ function resetMatch() {
   quiz = null; seenQuizzes = new Set();
   memory = { attempts:0, correct:0, perfect:0, streak:0 };
   botDecisionLog = [];
+  reviewRound = false;
   coachCache = { key:null, decision:null };
   settings.paused = false;
   tab = "intel";
@@ -526,9 +532,11 @@ document.addEventListener("click", (e) => {
     if (action === "tab") { tab = value; render(); }
     if (action === "pause") { settings.paused = !settings.paused; if (settings.paused && pending) { clearTimeout(pending); pending = null; } render(); }
     if (action === "speed") { settings.speed = settings.speed === 650 ? 250 : settings.speed === 250 ? 1100 : 650; render(); }
+    if (action === "review-round") { reviewRound = true; tab = "strategy"; settings.hints = true; render(); }
     if (action === "quiz-manual") openQuiz(true);
     if (action === "quiz-skip" || action === "quiz-continue") { quiz = null; render(); }
     if (action === "next-deal") {
+      reviewRound = false;
       motionEpoch++;
       motionActive = false;
       if (pending) { clearTimeout(pending); pending = null; }
